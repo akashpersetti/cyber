@@ -1,4 +1,5 @@
 import os
+import tempfile
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -79,12 +80,32 @@ def create_security_agent(semgrep_server) -> Agent:
 
 
 async def run_security_analysis(code: str) -> SecurityReport:
-    """Execute the security analysis workflow."""
-    with trace("Security Researcher"):
-        async with create_semgrep_server() as semgrep:
-            agent = create_security_agent(semgrep)
-            result = await Runner.run(agent, input=get_analysis_prompt(code))
-            return result.final_output_as(SecurityReport)
+    """Execute the security analysis workflow.
+    Writes code to a temp file so semgrep_scan can read it (it requires real file paths).
+    """
+    fd = None
+    path = None
+    try:
+        fd, path = tempfile.mkstemp(suffix=".py", prefix="analysis_")
+        os.write(fd, code.encode("utf-8"))
+        os.close(fd)
+        fd = None
+        with trace("Security Researcher"):
+            async with create_semgrep_server() as semgrep:
+                agent = create_security_agent(semgrep)
+                result = await Runner.run(agent, input=get_analysis_prompt(code, path))
+                return result.final_output_as(SecurityReport)
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if path is not None:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
 
 def format_analysis_response(code: str, report: SecurityReport) -> SecurityReport:

@@ -18,8 +18,11 @@ terraform {
 }
 
 # Configure Azure Provider
+# Skip automatic resource provider registration (avoids "context canceled" timeouts
+# when you lack permission or when registration is slow).
 provider "azurerm" {
   features {}
+  skip_provider_registration = true
 }
 
 # Add a random acr_suffix to the acr name to make it globally unique.
@@ -65,14 +68,21 @@ provider "docker" {
 }
 
 # Build and push Docker image
+# If you see "TLS handshake timeout" pulling the base image, pre-pull and retry:
+#   docker pull node:20-alpine && docker pull python:3.12-slim
 resource "docker_image" "app" {
   name = "${azurerm_container_registry.acr.login_server}/${var.project_name}:${var.docker_image_tag}"
-  
+
   build {
     context    = "${path.module}/../.."
     dockerfile = "Dockerfile"
     platform   = "linux/amd64"
     no_cache   = true
+  }
+
+  # Allow more time for base image pull and build (Docker Hub can be slow or flaky)
+  timeouts {
+    create = "30m"
   }
 }
 
